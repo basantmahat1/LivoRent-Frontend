@@ -10,10 +10,19 @@ const User = {
     return rows[0];
   },
 
-  // Find user by ID
+  // Find user by ID (without password for general profile access)
   findById: async (id) => {
     const [rows] = await db.query(
       'SELECT id, name, email, role, is_active FROM users WHERE id = ?',
+      [id]
+    );
+    return rows[0];
+  },
+
+  // Find user by ID (including password for authentication/password change)
+  findUserWithPasswordById: async (id) => {
+    const [rows] = await db.query(
+      'SELECT id, name, email, role, is_active, password FROM users WHERE id = ?',
       [id]
     );
     return rows[0];
@@ -52,6 +61,13 @@ const User = {
       [email]
     );
     return rows.length > 0;
+  },
+
+  updatePassword: async (userId, hashedPassword) => {
+    await db.query(
+      'UPDATE users SET password = ? WHERE id = ?',
+      [hashedPassword, userId]
+    );
   }
 };
 

@@ -1,0 +1,27 @@
+🎯 Final Flow:
+1. Guest ले Property Click गर्छ
+Property page खुल्छ (public, सबै details दिखिन्छ)
+2. "Book" Button Click गर्छ
+अगर login नहीं छ → Login page पर redirect
+Property details + booking details state मा pass हुन्छ
+3. Login गर्छ
+Backend verify गर्छ
+Automatically /tenant/dashboard पर जाता है
+Property data + Booking details state मा pass हुन्छ
+4. Tenant Dashboard खुल्छ
+Sidebar + Navbar unchanged रहें (ProtectedRoute सेट छ)
+Center/Main content area मा:
+Property को image, title, address
+Bedrooms, Bathrooms, Price, Owner name
+Booking details (move-in date, expected end date, message)
+"Proceed to Payment" button
+5. Default Dashboard
+अगर कुनै property book नहीं गर्‍यो → normal dashboard दिखिन्छ
+Changes Summary:
+✅ PropertyDetails - handleBooking state मा property data pass गर्छ
+✅ Login - redirectTo + propertyData को साथ dashboard redirect गर्छ
+✅ TenantDashboard - property data show गर्छ content area मा
+
+Now test गर! 🚀
+
+Claude Haiku 4.5 • 1x

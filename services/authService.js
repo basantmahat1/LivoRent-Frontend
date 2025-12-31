@@ -144,6 +144,21 @@ const AuthService = {
   logout: async (userId) => {
     await User.saveRefreshToken(userId, null);
     return true;
+  },
+
+  changePassword: async ({ userId, oldPassword, newPassword }) => {
+    const user = await User.findUserWithPasswordById(userId); // Use new function
+    if (!user) {
+      throw new Error('User not found');
+    }
+
+    const isMatch = await bcrypt.compare(oldPassword, user.password);
+    if (!isMatch) {
+      throw new Error('Incorrect old password');
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    await User.updatePassword(userId, hashedPassword);
   }
 };
 

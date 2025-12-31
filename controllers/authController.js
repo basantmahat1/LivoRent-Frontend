@@ -85,6 +85,19 @@ adminLogin: async (req, res) => {
     }
   },
 
+  changePassword: async (req, res) => {
+    try {
+      const { oldPassword, newPassword } = req.body;
+      const userId = req.user.id;
+
+      await AuthService.changePassword({ userId, oldPassword, newPassword });
+
+      res.json({ message: 'Password changed successfully' });
+    } catch (error) {
+      res.status(400).json({ message: error.message });
+    }
+  },
+
   // Protected test endpoints
   tenantOnly: (req, res) => {
     res.json({ message: 'Tenant access granted', user: req.user });

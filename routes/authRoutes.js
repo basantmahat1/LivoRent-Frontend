@@ -13,6 +13,7 @@ router.post('/refresh', authController.refreshToken);    // Refresh token
 // Protected routes (require authentication)
 router.get('/profile', authMiddleware, authController.getProfile);
 router.post('/logout', authMiddleware, authController.logout);
+router.post('/change-password', authMiddleware, authController.changePassword);
 
 // Role-based protected routes
 router.get('/tenant', authMiddleware, roleMiddleware('tenant'), authController.tenantOnly);
