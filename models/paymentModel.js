@@ -119,22 +119,79 @@ const Payment = {
       WHERE 1=1
     `;
     
+    let countQuery = `
+      SELECT COUNT(*) as total
+      FROM payments p
+      JOIN bookings b ON p.booking_id = b.id
+      JOIN properties pr ON b.property_id = pr.id
+      JOIN users t ON b.tenant_id = t.id
+      JOIN users o ON b.owner_id = o.id
+      WHERE 1=1
+    `;
+    
     const params = [];
     
     if (filters.status) {
       query += ' AND p.payment_status = ?';
+      countQuery += ' AND p.payment_status = ?';
       params.push(filters.status);
     }
     
     if (filters.payment_method) {
       query += ' AND p.payment_method = ?';
+      countQuery += ' AND p.payment_method = ?';
       params.push(filters.payment_method);
     }
+
+    // Search by payment ID
+    if (filters.payment_id) {
+      query += ' AND p.payment_id LIKE ?';
+      countQuery += ' AND p.payment_id LIKE ?';
+      params.push(`%${filters.payment_id}%`);
+    }
+
+    // Search by transaction ID (from tenant payment proof submission)
+    if (filters.transaction_id) {
+      query += ' AND p.transaction_id LIKE ?';
+      countQuery += ' AND p.transaction_id LIKE ?';
+      params.push(`%${filters.transaction_id}%`);
+    }
+
+    // Search by tenant name
+    if (filters.tenant_name) {
+      query += ' AND t.name LIKE ?';
+      countQuery += ' AND t.name LIKE ?';
+      params.push(`%${filters.tenant_name}%`);
+    }
+
+    // Search by property title
+    if (filters.property_title) {
+      query += ' AND pr.title LIKE ?';
+      countQuery += ' AND pr.title LIKE ?';
+      params.push(`%${filters.property_title}%`);
+    }
+    
+    // Get total count first
+    const countParams = [...params];
+    const [countResult] = await db.query(countQuery, countParams);
+    const total = countResult[0].total;
     
     query += ' ORDER BY p.created_at DESC';
+
+    // Handle pagination - create a NEW params array for the data query
+    const dataParams = [...params];
+    if (filters.limit) {
+      query += ' LIMIT ?';
+      dataParams.push(parseInt(filters.limit));
+      
+      if (filters.offset) {
+        query += ' OFFSET ?';
+        dataParams.push(parseInt(filters.offset));
+      }
+    }
     
-    const [rows] = await db.query(query, params);
-    return rows;
+    const [rows] = await db.query(query, dataParams);
+    return { payments: rows, total };
   },
 
   // Check expiry

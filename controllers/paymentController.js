@@ -142,16 +142,28 @@ const paymentController = {
   // Get all payments (admin)
   getAllPayments: async (req, res) => {
     try {
-      const { status, payment_method } = req.query;
+      const { status, payment_method, transaction_id, tenant_name, property_title, limit, offset } = req.query;
       
-      const payments = await Payment.getAllPayments({
-        status,
-        payment_method
+      console.log('Payment API - Received query params:', {
+        status, payment_method, transaction_id, tenant_name, property_title, limit, offset
       });
+      
+      const result = await Payment.getAllPayments({
+        status,
+        payment_method,
+        transaction_id,
+        tenant_name,
+        property_title,
+        limit,
+        offset
+      });
+      
+      console.log(`Payment API - Returning ${result.payments.length} payments, total: ${result.total}`);
       
       res.json({
         success: true,
-        payments
+        payments: result.payments,
+        total: result.total
       });
     } catch (error) {
       console.error('Get payments error:', error);
