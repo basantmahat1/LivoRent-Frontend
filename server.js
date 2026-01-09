@@ -51,6 +51,7 @@ app.use('/api/maps', mapsRoutes);
 app.use('/api/payments', paymentRouter);
 app.use('/api/routing', routingRouter); // ← ADD THIS LINE
 app.use('/api/otp', otpRoutes);
+app.use('/api/owner', require('./routes/ownerVerificationRoutes'));
 
 // Health check
 app.get('/api/health', (req, res) => {

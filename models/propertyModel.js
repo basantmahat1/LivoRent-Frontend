@@ -1,11 +1,8 @@
 // ========================================
-// models/propertyModel.js (NEW)
-// ========================================
-
-// ========================================
-// models/propertyModel.js (FIXED)
+// models/propertyModel.js (COMPLETE)
 // ========================================
 const db = require('../config/db');
+
 function safeParse(value) {
   try {
     return value ? JSON.parse(value) : [];
@@ -47,20 +44,15 @@ const Property = {
     return result.insertId;
   },
 
-  // ✅ Naya thapiyeko function (List + Total Count)
   findAllWithCount: async (filters = {}) => {
-    // By default only non-deleted properties are returned. Admins may pass `adminView=true`
-    // to include drafts (status=0) in the listing.
     let whereClause = ' WHERE 1=1 AND p.deleted_at IS NULL';
     const filterParams = [];
 
-    // If not adminView, restrict to active/published properties only
     const adminView = filters.adminView === true || filters.adminView === 'true';
     if (!adminView) {
       whereClause += ' AND p.status = 1';
     }
 
-    // Filter Logic
     if (filters.city) {
       whereClause += ' AND p.city LIKE ?';
       filterParams.push(`%${filters.city}%`);
@@ -90,16 +82,25 @@ const Property = {
       filterParams.push(filters.furnishing);
     }
 
-    // 1. Total Count Query (use only filter params, no pagination)
     const [countRows] = await db.query(
       `SELECT COUNT(*) as total FROM properties p ${whereClause}`,
       filterParams
     );
     const total = countRows[0].total;
 
-    // 2. Data Query (separate params for this query)
     let query = `
-      SELECT p.*, u.name as owner_name, u.phone as owner_phone, u.email as owner_email
+      SELECT p.*, 
+        u.name as owner_name, 
+        u.phone as owner_phone, 
+        u.email as owner_email,
+        CASE 
+          WHEN EXISTS (
+            SELECT 1 FROM bookings b 
+            WHERE b.property_id = p.id 
+            AND b.status IN ('accepted', 'completed')
+          ) THEN 'booked'
+          ELSE 'available'
+        END as booking_status
       FROM properties p
       JOIN users u ON p.owner_id = u.id
       ${whereClause}
@@ -107,7 +108,6 @@ const Property = {
 
     const dataParams = [...filterParams];
 
-    // Sorting
     if (filters.sort_by) {
       if (filters.sort_by === 'price_low') query += ' ORDER BY p.price ASC';
       else if (filters.sort_by === 'price_high') query += ' ORDER BY p.price DESC';
@@ -116,7 +116,6 @@ const Property = {
       query += ' ORDER BY p.created_at DESC';
     }
 
-    // Pagination
     if (filters.limit) {
       query += ' LIMIT ? OFFSET ?';
       dataParams.push(parseInt(filters.limit), parseInt(filters.offset) || 0);
@@ -143,6 +142,10 @@ const Property = {
       WHERE 1=1
     `;
     const params = [];
+
+    if (!filters.include_booked || filters.include_booked === 'false') {
+      query += " AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.property_id = p.id AND b.status IN ('accepted','pending','completed') AND b.start_date <= CURDATE() AND b.end_date >= CURDATE())";
+    }
 
     if (filters.city) {
       query += ' AND p.city LIKE ?';
@@ -192,7 +195,6 @@ const Property = {
       query += ' AND p.is_verified = TRUE';
     }
 
-    // Sorting
     if (filters.sort_by) {
       switch (filters.sort_by) {
         case 'price_low':
@@ -217,7 +219,6 @@ const Property = {
       query += ' ORDER BY p.created_at DESC';
     }
 
-    // Pagination
     if (filters.limit) {
       query += ' LIMIT ?';
       params.push(parseInt(filters.limit));
@@ -395,9 +396,8 @@ const Property = {
       amenities: safeParse(row.amenities),
       images: safeParse(row.images)
     }));
-  }
-,
-  // Hard delete (permanently remove from database - admin only)
+  },
+
   hardDelete: async (id) => {
     const [result] = await db.query(
       'DELETE FROM properties WHERE id = ?',
@@ -406,7 +406,6 @@ const Property = {
     return result.affectedRows > 0;
   },
 
-  // Soft delete by admin with user tracking
   softDelete: async (id, adminId = null) => {
     const [result] = await db.query(
       'UPDATE properties SET status = 0, deleted_at = CURRENT_TIMESTAMP, deleted_by = ? WHERE id = ?',
@@ -415,7 +414,6 @@ const Property = {
     return result.affectedRows > 0;
   },
 
-  // Restore deleted property
   restore: async (id) => {
     const [result] = await db.query(
       'UPDATE properties SET status = 1, deleted_at = NULL, deleted_by = NULL WHERE id = ?',
@@ -424,9 +422,7 @@ const Property = {
     return result.affectedRows > 0;
   },
 
-  // Get deleted properties (Admin only)
   findDeleted: async (filters = {}) => {
-    // Build base where clause and params for counting and data
     let whereClause = ' WHERE p.deleted_at IS NOT NULL';
     const countParams = [];
 
@@ -435,14 +431,12 @@ const Property = {
       countParams.push(`%${filters.city}%`);
     }
 
-    // Total count
     const [countRows] = await db.query(
       `SELECT COUNT(*) as total FROM properties p ${whereClause}`,
       countParams
     );
     const total = countRows[0].total;
 
-    // Data query
     let query = `
       SELECT p.*, u.name as owner_name, d.name as deleted_by_name
       FROM properties p
@@ -473,11 +467,8 @@ const Property = {
     return { properties, total };
   }
 };
-module.exports = { Property };
-
 
 const Booking = {
-  // Create booking
   create: async (bookingData) => {
     const [result] = await db.query(
       `INSERT INTO bookings (
@@ -498,23 +489,22 @@ const Booking = {
   },
 
   findById: async (id) => {
-  const [rows] = await db.query(
-    `SELECT b.*, 
-      p.title as property_title, p.address as property_address,
-      p.primary_image, p.price as property_price,
-      t.name as tenant_name, t.email as tenant_email, t.phone as tenant_phone,
-      o.name as owner_name, o.email as owner_email, o.phone as owner_phone
-    FROM bookings b
-    JOIN properties p ON b.property_id = p.id
-    JOIN users t ON b.tenant_id = t.id
-    JOIN users o ON b.owner_id = o.id
-    WHERE b.id = ?`,
-    [id]
-  );
-  return rows[0];
-},
+    const [rows] = await db.query(
+      `SELECT b.*, 
+        p.title as property_title, p.address as property_address,
+        p.primary_image, p.price as property_price,
+        t.name as tenant_name, t.email as tenant_email, t.phone as tenant_phone,
+        o.name as owner_name, o.email as owner_email, o.phone as owner_phone
+      FROM bookings b
+      JOIN properties p ON b.property_id = p.id
+      JOIN users t ON b.tenant_id = t.id
+      JOIN users o ON b.owner_id = o.id
+      WHERE b.id = ?`,
+      [id]
+    );
+    return rows[0];
+  },
 
-  // Get bookings by tenant
   findByTenant: async (tenantId) => {
     const [rows] = await db.query(
       `SELECT b.*, 
@@ -530,7 +520,6 @@ const Booking = {
     return rows;
   },
 
-  // Get bookings by owner
   findByOwner: async (ownerId) => {
     const [rows] = await db.query(
       `SELECT b.*, 
@@ -546,7 +535,53 @@ const Booking = {
     return rows;
   },
 
-  // Get bookings by property
+  findAll: async (filters = {}) => {
+    let query = `
+      SELECT b.*, 
+        p.title as property_title, p.address as property_address, p.primary_image as property_image, p.price as property_price,
+        t.name as tenant_name, t.email as tenant_email, t.phone as tenant_phone,
+        o.name as owner_name, o.email as owner_email, o.phone as owner_phone,
+        COALESCE(pay.payment_status = 'verified', false) as payment_verified
+      FROM bookings b
+      JOIN properties p ON b.property_id = p.id
+      JOIN users t ON b.tenant_id = t.id
+      JOIN users o ON b.owner_id = o.id
+      LEFT JOIN payments pay ON b.id = pay.booking_id
+      WHERE 1=1
+    `;
+    const params = [];
+
+    if (filters.tenant_id) {
+      query += ' AND b.tenant_id = ?';
+      params.push(filters.tenant_id);
+    }
+
+    if (filters.owner_id) {
+      query += ' AND b.owner_id = ?';
+      params.push(filters.owner_id);
+    }
+
+    if (filters.property_id) {
+      query += ' AND b.property_id = ?';
+      params.push(filters.property_id);
+    }
+
+    if (filters.status) {
+      query += ' AND b.status = ?';
+      params.push(filters.status);
+    }
+
+    if (filters.payment_verified === true) {
+      query += ' AND pay.payment_status = ?';
+      params.push('verified');
+    }
+
+    query += ' ORDER BY b.created_at DESC';
+    
+    const [rows] = await db.query(query, params);
+    return rows;
+  },
+
   findByProperty: async (propertyId) => {
     const [rows] = await db.query(
       `SELECT b.*, 
@@ -560,23 +595,35 @@ const Booking = {
     return rows;
   },
 
-  // Update booking status
   updateStatus: async (id, status, adminNotes = null) => {
     await db.query(
       'UPDATE bookings SET status = ?, updated_at = NOW() WHERE id = ?',
       [status, id]
     );
     
-    // If accepted, block calendar dates
-    if (status === 'accepted') {
+    if (status === 'accepted' || status === 'completed') {
       const booking = await Booking.findById(id);
-      await Booking.blockCalendarDates(booking.property_id, booking.start_date, booking.end_date, id);
+      await Booking.blockCalendarDates(
+        booking.property_id, 
+        booking.start_date, 
+        booking.end_date, 
+        id
+      );
+      console.log(`[Booking.updateStatus] Property ${booking.property_id} blocked for booking ${id} (${status})`);
+    }
+    
+    if (status === 'cancelled' || status === 'rejected') {
+      const booking = await Booking.findById(id);
+      await db.query(
+        'DELETE FROM availability_calendar WHERE booking_id = ?',
+        [id]
+      );
+      console.log(`[Booking.updateStatus] Property ${booking.property_id} unblocked for cancelled/rejected booking ${id}`);
     }
     
     return true;
   },
 
-  // Check availability
   checkAvailability: async (propertyId, startDate, endDate, excludeBookingId = null) => {
     let query = `
       SELECT COUNT(*) as count 
@@ -597,7 +644,6 @@ const Booking = {
     return rows[0].count === 0;
   },
 
-  // Block calendar dates
   blockCalendarDates: async (propertyId, startDate, endDate, bookingId) => {
     const dates = [];
     let currentDate = new Date(startDate);
@@ -626,7 +672,6 @@ const Booking = {
     }
   },
 
-  // Get calendar availability
   getCalendar: async (propertyId, startDate, endDate) => {
     const [rows] = await db.query(
       `SELECT date, is_available, booking_id 
@@ -637,12 +682,20 @@ const Booking = {
       [propertyId, startDate, endDate]
     );
     return rows;
+  },
+
+  getBookedDates: async (propertyId) => {
+    const [rows] = await db.query(
+      `SELECT start_date, end_date FROM bookings
+      WHERE property_id = ? AND status IN ('pending', 'accepted', 'completed')
+      ORDER BY start_date ASC`,
+      [propertyId]
+    );
+    return rows;
   }
 };
 
-// backend/models/wishlistModel.js
 const Wishlist = {
-  // Add to wishlist
   add: async (userId, propertyId) => {
     try {
       await db.query(
@@ -658,7 +711,6 @@ const Wishlist = {
     }
   },
 
-  // Remove from wishlist
   remove: async (userId, propertyId) => {
     await db.query(
       'DELETE FROM wishlist WHERE user_id = ? AND property_id = ?',
@@ -667,7 +719,6 @@ const Wishlist = {
     return true;
   },
 
-  // Get user wishlist
   getUserWishlist: async (userId) => {
     const [rows] = await db.query(
       `SELECT p.*, w.created_at as added_at,
@@ -693,7 +744,6 @@ const Wishlist = {
     return rows;
   },
 
-  // Check if property in wishlist
   isInWishlist: async (userId, propertyId) => {
     const [rows] = await db.query(
       'SELECT id FROM wishlist WHERE user_id = ? AND property_id = ?',
@@ -703,13 +753,7 @@ const Wishlist = {
   }
 };
 
-module.exports = { Booking, Wishlist };
-
-// ========================================
-// models/reviewModel.js (NEW)
-// ========================================
 const Review = {
-  // Create review
   create: async (reviewData) => {
     const [result] = await db.query(
       'INSERT INTO reviews (property_id, user_id, booking_id, rating, comment) VALUES (?, ?, ?, ?, ?)',
@@ -718,7 +762,6 @@ const Review = {
     return result.insertId;
   },
 
-  // Get property reviews
   getByProperty: async (propertyId) => {
     const [rows] = await db.query(
       `SELECT r.*, u.name as user_name, u.profile_image
@@ -731,7 +774,6 @@ const Review = {
     return rows;
   },
 
-  // Update review
   update: async (id, data) => {
     const [result] = await db.query(
       'UPDATE reviews SET rating = ?, comment = ? WHERE id = ?',
@@ -740,7 +782,6 @@ const Review = {
     return result.affectedRows > 0;
   },
 
-  // Delete review
   delete: async (id) => {
     const [result] = await db.query(
       'UPDATE properties SET deleted_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted_at IS NULL',
@@ -749,7 +790,6 @@ const Review = {
     return result.affectedRows > 0;
   },
 
-  // Hard delete (permanently remove from database - admin only)
   hardDelete: async (id) => {
     const [result] = await db.query(
       'DELETE FROM properties WHERE id = ?',
@@ -758,7 +798,6 @@ const Review = {
     return result.affectedRows > 0;
   },
 
-  // Soft delete by admin with user tracking
   softDelete: async (id, adminId = null) => {
     const [result] = await db.query(
       'UPDATE properties SET status = 0, deleted_at = CURRENT_TIMESTAMP, deleted_by = ? WHERE id = ?',
@@ -767,7 +806,6 @@ const Review = {
     return result.affectedRows > 0;
   },
 
-  // Restore deleted property
   restore: async (id) => {
     const [result] = await db.query(
       'UPDATE properties SET status = 1, deleted_at = NULL, deleted_by = NULL WHERE id = ?',
@@ -776,7 +814,6 @@ const Review = {
     return result.affectedRows > 0;
   },
 
-  // Get deleted properties (Admin only)
   findDeleted: async (filters = {}) => {
     let query = `
       SELECT p.*, u.name as owner_name, d.name as deleted_by_name
@@ -812,7 +849,6 @@ const Review = {
     }));
   },
 
-  // Check if user can review
   canReview: async (userId, propertyId) => {
     const [rows] = await db.query(
       `SELECT COUNT(*) as count FROM bookings

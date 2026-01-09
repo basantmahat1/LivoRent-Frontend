@@ -7,6 +7,10 @@ CREATE TABLE users (
     email VARCHAR(255) NOT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,
     role ENUM('tenant','owner','admin') DEFAULT 'tenant',
+    initial_intent ENUM('tenant','owner') DEFAULT 'tenant',
+    active_role ENUM('tenant','owner','admin') DEFAULT 'tenant',
+    is_owner BOOLEAN DEFAULT FALSE,
+    owner_status ENUM('pending','approved','rejected') DEFAULT NULL,
     phone VARCHAR(20),
     profile_image VARCHAR(255),
     is_active BOOLEAN DEFAULT TRUE,
@@ -140,3 +144,76 @@ CREATE TABLE reviews (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE SET NULL
 );
+
+-- ========================================
+-- Phone OTP Table
+-- ========================================
+CREATE TABLE IF NOT EXISTS phone_otp (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    phone VARCHAR(20) NOT NULL,
+    otp VARCHAR(6) NOT NULL,
+    expires_at TIMESTAMP NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(user_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX(expires_at)
+);
+
+-- ========================================
+-- Email OTP Table
+-- ========================================
+CREATE TABLE IF NOT EXISTS email_otp (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    email VARCHAR(255) NOT NULL,
+    otp VARCHAR(6) NOT NULL,
+    expires_at TIMESTAMP NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(user_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX(expires_at)
+);
+
+-- ========================================
+-- Owner Verification Table
+-- ========================================
+CREATE TABLE IF NOT EXISTS owner_verifications (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL UNIQUE,
+    mobile VARCHAR(20) NOT NULL,
+    national_id_type ENUM('citizenship','passport','drivers_license') DEFAULT 'citizenship',
+    national_id_number VARCHAR(50) NOT NULL,
+    profile_photo VARCHAR(500),
+    national_id_photo VARCHAR(500),
+    national_id_back_photo VARCHAR(500),
+    verification_status ENUM('pending','approved','rejected') DEFAULT 'pending',
+    rejection_reason TEXT,
+    verified_by INT,
+    verified_at TIMESTAMP NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (verified_by) REFERENCES users(id) ON DELETE SET NULL
+);
+
+-- ========================================
+-- Owner Account Settings Table
+-- ========================================
+CREATE TABLE IF NOT EXISTS owner_account_settings (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL UNIQUE,
+    email_verified BOOLEAN DEFAULT FALSE,
+    phone_verified BOOLEAN DEFAULT FALSE,
+    bank_name VARCHAR(100),
+    bank_account_number VARCHAR(50),
+    bank_account_holder_name VARCHAR(255),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+ALTER TABLE users
+  ADD COLUMN active_role ENUM('tenant','owner','admin') DEFAULT 'tenant',
+  ADD COLUMN is_owner BOOLEAN DEFAULT FALSE,
+  ADD COLUMN owner_status ENUM('pending','approved','rejected') DEFAULT NULL;

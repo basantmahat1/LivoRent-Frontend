@@ -4,12 +4,10 @@ const authController = {
   // Tenant/Owner Signup
   signup: async (req, res) => {
     try {
-      const { name, email, password, role } = req.body;
+      const { name, email, password } = req.body;
 
-      // Validate role (only tenant or owner allowed)
-      if (!['tenant', 'owner'].includes(role)) {
-        return res.status(400).json({ message: 'Invalid role. Must be tenant or owner' });
-      }
+      // Enforce default signup role to tenant to prevent privilege escalation
+      const role = 'tenant';
 
       const result = await AuthService.signup({ name, email, password, role });
       res.status(201).json({
@@ -25,13 +23,15 @@ const authController = {
   login: async (req, res) => {
     try {
       const { email, password } = req.body;
+      console.log('Login attempt for:', email);
       const result = await AuthService.login(email, password);
-      
+      console.log('Login successful for:', result.user?.email);
       res.json({
         message: 'Login successful',
         ...result
       });
     } catch (error) {
+      console.error('Login error:', error && error.stack ? error.stack : error);
       res.status(401).json({ message: error.message });
     }
   },

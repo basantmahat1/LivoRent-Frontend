@@ -1,11 +1,10 @@
 // ========================================
-// controllers/propertyController.js (NEW)
+// controllers/propertyController.js (COMPLETE)
 // ========================================
-const { Property } = require('../models/propertyModel');
+const { Property, Booking, Wishlist } = require('../models/propertyModel');
 const cloudinaryService = require('../services/cloudnaryService');
 
 const propertyController = {
-
   getAll: async (req, res) => {
     try {
       const filters = {
@@ -23,30 +22,65 @@ const propertyController = {
         limit: parseInt(req.query.limit) || 20,
         offset: parseInt(req.query.offset) || 0
       };
-      // Allow admin to request drafts by passing ?admin=true (only works for admin role)
+      
       if (req.user && req.user.role === 'admin' && req.query.admin === 'true') {
         filters.adminView = true;
       }
 
-      // ✅ Use findAllWithCount to get both data and total count correctly
-      const { properties, total } = await Property.findAllWithCount(filters);
+      let { properties, total } = await Property.findAllWithCount(filters);
 
-      if (req.user) {
-        const { Wishlist } = require('../models/propertyModel');
-        for (let prop of properties) {
-          prop.inWishlist = await Wishlist.isInWishlist(req.user.id, prop.id);
+      let filteredProperties = properties.filter(p => {
+        if (p.booking_status === 'booked') {
+          console.log(`[getAll] Filtering out booked property: ${p.id} - ${p.title}`);
+          return false;
+        }
+        return true;
+      });
+      
+      if (req.user && req.user.role === 'tenant') {
+        try {
+          const bookedByTenant = await Booking.findAll({
+            tenant_id: req.user.id,
+            status: 'accepted'
+          });
+          const tenantBookedIds = bookedByTenant.map(b => Number(b.property_id));
+          console.log(`[getAll] Tenant ${req.user.id} booked properties:`, tenantBookedIds);
+          
+          filteredProperties = filteredProperties.filter(p => {
+            const isBookedByTenant = tenantBookedIds.includes(Number(p.id));
+            if (isBookedByTenant) {
+              console.log(`[getAll] Filtering out tenant's own booking: ${p.id}`);
+            }
+            return !isBookedByTenant;
+          });
+          
+          console.log(`[getAll] After tenant filter: ${filteredProperties.length} properties`);
+        } catch (err) {
+          console.error('[getAll] Error filtering tenant bookings:', err);
         }
       }
 
-      res.json({ properties, total });
+      if (req.user) {
+        for (let prop of filteredProperties) {
+          try {
+            prop.inWishlist = await Wishlist.isInWishlist(req.user.id, prop.id);
+          } catch (e) {
+            console.error('Error checking wishlist:', e);
+            prop.inWishlist = false;
+          }
+        }
+      }
+
+      const returnedTotal = filteredProperties.length;
+      console.log(`[getAll] Returning ${returnedTotal} properties (filtered from ${properties.length})`);
+
+      res.json({ properties: filteredProperties, total: returnedTotal });
     } catch (error) {
       console.error("Internal Server Error:", error.message);
       res.status(500).json({ message: error.message });
     }
   },
 
-
-  // Get single property
   getById: async (req, res) => {
     try {
       const property = await Property.findById(req.params.id, req.user?.id);
@@ -55,7 +89,6 @@ const propertyController = {
         return res.status(404).json({ message: 'Property not found' });
       }
 
-      // Increment view count
       await Property.incrementViewCount(req.params.id);
 
       res.json({ property });
@@ -64,91 +97,83 @@ const propertyController = {
     }
   },
 
- // Create property (Owner only)
-create: async (req, res) => {
-  try {
-    const propertyData = {
-      owner_id: req.user.id,
-      ...req.body,
-      // amenities & nearby_places conversion
-      amenities: req.body.amenities
-        ? req.body.amenities.split(',').map(a => a.trim())
-        : [],
-      nearby_places: req.body.nearby_places
-        ? req.body.nearby_places.split(',').map(p => p.trim())
-        : []
-    };
+  create: async (req, res) => {
+    try {
+      const propertyData = {
+        owner_id: req.user.id,
+        ...req.body,
+        amenities: req.body.amenities
+          ? req.body.amenities.split(',').map(a => a.trim())
+          : [],
+        nearby_places: req.body.nearby_places
+          ? req.body.nearby_places.split(',').map(p => p.trim())
+          : []
+      };
 
-    // Handle image uploads
-    if (req.files && req.files.length > 0) {
-      const uploadedImages = [];
-      for (const file of req.files) {
-        const result = await cloudinaryService.uploadImage(file.path, 'properties');
-        uploadedImages.push(result.secure_url);
+      if (req.files && req.files.length > 0) {
+        const uploadedImages = [];
+        for (const file of req.files) {
+          const result = await cloudinaryService.uploadImage(file.path, 'properties');
+          uploadedImages.push(result.secure_url);
+        }
+        propertyData.images = uploadedImages;
+        propertyData.primary_image = uploadedImages[0];
       }
-      propertyData.images = uploadedImages;
-      propertyData.primary_image = uploadedImages[0];
+
+      const propertyId = await Property.create(propertyData);
+      const property = await Property.findById(propertyId);
+
+      res.status(201).json({
+        message: 'Property created successfully',
+        property
+      });
+    } catch (error) {
+      res.status(400).json({ message: error.message });
     }
+  },
 
-    const propertyId = await Property.create(propertyData);
-    const property = await Property.findById(propertyId);
+  update: async (req, res) => {
+    try {
+      const propertyId = req.params.id;
+      const property = await Property.findById(propertyId);
 
-    res.status(201).json({
-      message: 'Property created successfully',
-      property
-    });
-  } catch (error) {
-    res.status(400).json({ message: error.message });
-  }
-}
-,
-
-  // Update property (Owner only)
-update: async (req, res) => {
-  try {
-    const propertyId = req.params.id;
-    const property = await Property.findById(propertyId);
-
-    if (!property) return res.status(404).json({ message: 'Property not found' });
-    if (property.owner_id !== req.user.id && req.user.role !== 'admin') {
-      return res.status(403).json({ message: 'Not authorized' });
-    }
-
-    const updateData = {
-      ...req.body,
-      amenities: req.body.amenities
-        ? req.body.amenities.split(',').map(a => a.trim())
-        : property.amenities,
-      nearby_places: req.body.nearby_places
-        ? req.body.nearby_places.split(',').map(p => p.trim())
-        : property.nearby_places
-    };
-
-    // Handle new image uploads
-    if (req.files && req.files.length > 0) {
-      const uploadedImages = [];
-      for (const file of req.files) {
-        const result = await cloudinaryService.uploadImage(file.path, 'properties');
-        uploadedImages.push(result.secure_url);
+      if (!property) return res.status(404).json({ message: 'Property not found' });
+      if (property.owner_id !== req.user.id && req.user.role !== 'admin') {
+        return res.status(403).json({ message: 'Not authorized' });
       }
-      updateData.images = [...(property.images || []), ...uploadedImages];
-      if (!updateData.primary_image) updateData.primary_image = updateData.images[0];
+
+      const updateData = {
+        ...req.body,
+        amenities: req.body.amenities
+          ? req.body.amenities.split(',').map(a => a.trim())
+          : property.amenities,
+        nearby_places: req.body.nearby_places
+          ? req.body.nearby_places.split(',').map(p => p.trim())
+          : property.nearby_places
+      };
+
+      if (req.files && req.files.length > 0) {
+        const uploadedImages = [];
+        for (const file of req.files) {
+          const result = await cloudinaryService.uploadImage(file.path, 'properties');
+          uploadedImages.push(result.secure_url);
+        }
+        updateData.images = [...(property.images || []), ...uploadedImages];
+        if (!updateData.primary_image) updateData.primary_image = updateData.images[0];
+      }
+
+      await Property.update(propertyId, updateData);
+      const updatedProperty = await Property.findById(propertyId);
+
+      res.json({
+        message: 'Property updated successfully',
+        property: updatedProperty
+      });
+    } catch (error) {
+      res.status(400).json({ message: error.message });
     }
+  },
 
-    await Property.update(propertyId, updateData);
-    const updatedProperty = await Property.findById(propertyId);
-
-    res.json({
-      message: 'Property updated successfully',
-      property: updatedProperty
-    });
-  } catch (error) {
-    res.status(400).json({ message: error.message });
-  }
-}
-,
-
-  // Delete property (Owner only)
   delete: async (req, res) => {
     try {
       const property = await Property.findById(req.params.id);
@@ -157,7 +182,6 @@ update: async (req, res) => {
         return res.status(404).json({ message: 'Property not found' });
       }
 
-      // Check ownership
       if (property.owner_id !== req.user.id && req.user.role !== 'admin') {
         return res.status(403).json({ message: 'Not authorized' });
       }
@@ -170,7 +194,6 @@ update: async (req, res) => {
     }
   },
 
-  // Get owner's properties
   getOwnerProperties: async (req, res) => {
     try {
       const properties = await Property.findByOwner(req.user.id);
@@ -180,7 +203,6 @@ update: async (req, res) => {
     }
   },
 
-  // Get featured properties
   getFeatured: async (req, res) => {
     try {
       const properties = await Property.getFeatured(6);
@@ -190,7 +212,6 @@ update: async (req, res) => {
     }
   },
 
-  // Search nearby properties
   searchNearby: async (req, res) => {
     try {
       const { latitude, longitude, radius } = req.query;
@@ -211,7 +232,6 @@ update: async (req, res) => {
     }
   },
 
-  // Verify property (Admin only)
   verifyProperty: async (req, res) => {
     try {
       const { id } = req.params;
@@ -227,7 +247,6 @@ update: async (req, res) => {
     }
   },
 
-  // Publish property (Admin/Owner)
   publish: async (req, res) => {
     try {
       const property = await Property.findById(req.params.id);
@@ -248,7 +267,6 @@ update: async (req, res) => {
     }
   },
 
-  // Update property status
   updateStatus: async (req, res) => {
     try {
       const { status } = req.body;
@@ -277,7 +295,6 @@ update: async (req, res) => {
     }
   },
 
-  // Get deleted properties (Admin only)
   getDeleted: async (req, res) => {
     try {
       if (req.user.role !== 'admin') {
@@ -297,7 +314,6 @@ update: async (req, res) => {
     }
   },
 
-  // Restore deleted property (Admin only)
   restore: async (req, res) => {
     try {
       if (req.user.role !== 'admin') {
@@ -322,7 +338,6 @@ update: async (req, res) => {
     }
   },
 
-  // Delete permanently (hard delete - admin only)
   deletePermanently: async (req, res) => {
     try {
       if (req.user.role !== 'admin') {
@@ -345,17 +360,21 @@ update: async (req, res) => {
 };
 
 // ========================================
-// controllers/bookingController.js (NEW)
+// controllers/bookingController.js (COMPLETE)
 // ========================================
-const { Booking } = require('../models/propertyModel');
 
 const bookingController = {
-  // Create booking
   create: async (req, res) => {
     try {
       const { property_id, start_date, end_date, message } = req.body;
 
-      // Get property details
+      console.log('[booking.create] user:', req.user);
+      console.log('[booking.create] body:', req.body);
+
+      if (!property_id || !start_date) {
+        return res.status(400).json({ message: 'Property and start date are required' });
+      }
+
       const property = await Property.findById(property_id);
       
       if (!property) {
@@ -366,23 +385,38 @@ const bookingController = {
         return res.status(400).json({ message: 'Property is not available' });
       }
 
-      // Check availability
-      const isAvailable = await Booking.checkAvailability(property_id, start_date, end_date);
+      const User = require('../models/userModel');
+      const owner = await User.findById(property.owner_id);
       
-      if (!isAvailable) {
-        return res.status(400).json({ message: 'Property is not available for selected dates' });
+      const ownerIsApproved = owner && (
+        owner.owner_status === 'approved' ||
+        owner.is_owner === 1 || owner.is_owner === true ||
+        owner.role === 'admin'
+      );
+      if (!ownerIsApproved) {
+        console.warn('[booking.create] Owner approval missing or not owner:', owner);
+        return res.status(400).json({ message: 'Property owner is not yet approved. Please try again later.' });
       }
 
-      // Calculate total amount (simplified)
-      const days = Math.ceil((new Date(end_date) - new Date(start_date)) / (1000 * 60 * 60 * 24));
-      const total_amount = property.price * (days / 30); // Monthly rent calculation
+      if (end_date) {
+        const isAvailable = await Booking.checkAvailability(property_id, start_date, end_date);
+        if (!isAvailable) {
+          return res.status(400).json({ message: 'Property is not available for selected dates' });
+        }
+      }
+
+      let total_amount = property.price;
+      if (end_date) {
+        const days = Math.ceil((new Date(end_date) - new Date(start_date)) / (1000 * 60 * 60 * 24));
+        total_amount = property.price * (days / 30);
+      }
 
       const bookingData = {
         property_id,
         tenant_id: req.user.id,
         owner_id: property.owner_id,
         start_date,
-        end_date,
+        end_date: end_date || null,
         message,
         total_amount,
         status: property.instant_booking ? 'accepted' : 'pending'
@@ -396,11 +430,11 @@ const bookingController = {
         booking
       });
     } catch (error) {
+      console.error('Booking creation error:', error);
       res.status(400).json({ message: error.message });
     }
   },
 
-  // Get all bookings (filtered by role)
   getAll: async (req, res) => {
     try {
       const filters = {};
@@ -426,65 +460,79 @@ const bookingController = {
       res.status(500).json({ message: error.message });
     }
   },
-getById: async (req, res) => {
-  try {
-    const booking = await Booking.findById(req.params.id);
-    
-    if (!booking) {
-      return res.status(404).json({ message: 'Booking not found' });
-    }
-    
-    // Check authorization
-    if (req.user.role === 'tenant' && booking.tenant_id !== req.user.id) {
-      return res.status(403).json({ message: 'Unauthorized' });
-    }
-    
-    if (req.user.role === 'owner' && booking.owner_id !== req.user.id) {
-      return res.status(403).json({ message: 'Unauthorized' });
-    }
-    
-    // Hide owner contact details if payment not verified
-    if (req.user.role === 'tenant' && booking.payment_status !== 'paid') {
-      delete booking.owner_email;
-      delete booking.owner_phone;
-    }
-    
-    res.json({ success: true, booking });
-  } catch (error) {
-    console.error('Get booking error:', error);
-    res.status(500).json({ message: 'Failed to get booking' });
-  }
-},
-  
 
-  // Update booking status (Owner only)
-  updateStatus: async (req, res) => {
+  getById: async (req, res) => {
     try {
-      const { status } = req.body;
       const booking = await Booking.findById(req.params.id);
-
+      
       if (!booking) {
         return res.status(404).json({ message: 'Booking not found' });
       }
+      
+      if (req.user.role === 'tenant' && booking.tenant_id !== req.user.id) {
+        return res.status(403).json({ message: 'Unauthorized' });
+      }
+      
+      if (req.user.role === 'owner' && booking.owner_id !== req.user.id) {
+        return res.status(403).json({ message: 'Unauthorized' });
+      }
+      
+      if (req.user.role === 'tenant' && booking.payment_status !== 'paid') {
+        delete booking.owner_email;
+        delete booking.owner_phone;
+      }
+      
+      res.json({ success: true, booking });
+    } catch (error) {
+      console.error('Get booking error:', error);
+      res.status(500).json({ message: 'Failed to get booking' });
+    }
+  },
 
-      // Check authorization
-      if (booking.owner_id !== req.user.id && req.user.role !== 'admin') {
+  updateStatus: async (req, res) => {
+    try {
+      const { status } = req.body;
+      const bookingId = req.params.id;
+      
+      console.log(`[updateStatus] Attempting to update booking ${bookingId} to status: ${status}`);
+      console.log(`[updateStatus] User: ${req.user.id}, Role: ${req.user.role}`);
+
+      const booking = await Booking.findById(bookingId);
+
+      if (!booking) {
+        console.error(`[updateStatus] Booking ${bookingId} not found`);
+        return res.status(404).json({ message: 'Booking not found' });
+      }
+
+      console.log(`[updateStatus] Booking found. Owner ID: ${booking.owner_id}, Current status: ${booking.status}`);
+
+      const isBookingOwner = booking.owner_id === Number(req.user.id);
+      const isAdmin = req.user.role === 'admin';
+      const isOwnerWithFlag = req.user.is_owner === 1 || req.user.is_owner === true;
+      const hasOwnerRole = req.user.active_role === 'owner' || req.user.role === 'owner';
+      
+      const isAuthorized = isBookingOwner || isAdmin || (isOwnerWithFlag && hasOwnerRole);
+      
+      if (!isAuthorized) {
+        console.error(`[updateStatus] Authorization failed. Booking owner: ${booking.owner_id}, User ID: ${req.user.id}, is_owner: ${req.user.is_owner}, active_role: ${req.user.active_role}`);
         return res.status(403).json({ message: 'Not authorized' });
       }
 
-      await Booking.updateStatus(req.params.id, status);
-      const updatedBooking = await Booking.findById(req.params.id);
+      await Booking.updateStatus(bookingId, status);
+      const updatedBooking = await Booking.findById(bookingId);
+
+      console.log(`[updateStatus] Booking ${bookingId} updated successfully to ${status}`);
 
       res.json({
         message: 'Booking status updated',
         booking: updatedBooking
       });
     } catch (error) {
+      console.error(`[updateStatus] Error:`, error);
       res.status(400).json({ message: error.message });
     }
   },
 
-  // Cancel booking
   cancel: async (req, res) => {
     try {
       const booking = await Booking.findById(req.params.id);
@@ -493,7 +541,6 @@ getById: async (req, res) => {
         return res.status(404).json({ message: 'Booking not found' });
       }
 
-      // Check authorization
       if (
         booking.tenant_id !== req.user.id &&
         booking.owner_id !== req.user.id &&
@@ -510,7 +557,6 @@ getById: async (req, res) => {
     }
   },
 
-  // Get booked dates for property
   getBookedDates: async (req, res) => {
     try {
       const { propertyId } = req.params;
@@ -523,12 +569,10 @@ getById: async (req, res) => {
 };
 
 // ========================================
-// controllers/wishlistController.js (NEW)
+// controllers/wishlistController.js (COMPLETE)
 // ========================================
-const { Wishlist } = require('../models/propertyModel');
 
 const wishlistController = {
-  // Get user wishlist
   getWishlist: async (req, res) => {
     try {
       const properties = await Wishlist.getUserWishlist(req.user.id);
@@ -538,7 +582,6 @@ const wishlistController = {
     }
   },
 
-  // Add to wishlist
   add: async (req, res) => {
     try {
       const { propertyId } = req.body;
@@ -554,7 +597,6 @@ const wishlistController = {
     }
   },
 
-  // Remove from wishlist
   remove: async (req, res) => {
     try {
       const { propertyId } = req.params;
@@ -573,12 +615,11 @@ const wishlistController = {
 };
 
 // ========================================
-// controllers/userController.js (NEW)
+// controllers/userController.js (COMPLETE)
 // ========================================
 const User = require('../models/userModel');
 
 const userController = {
-  // Get all users (Admin only)
   getAll: async (req, res) => {
     try {
       const [users] = await require('../config/db').query(
@@ -590,7 +631,6 @@ const userController = {
     }
   },
 
-  // Get user by ID
   getById: async (req, res) => {
     try {
       const user = await User.findById(req.params.id);
@@ -605,13 +645,11 @@ const userController = {
     }
   },
 
-  // Update user
   updateUser: async (req, res) => {
     try {
       const { id } = req.params;
       const { name, phone, profile_image } = req.body;
 
-      // Check authorization
       if (req.user.id !== parseInt(id) && req.user.role !== 'admin') {
         return res.status(403).json({ message: 'Not authorized' });
       }
@@ -629,7 +667,73 @@ const userController = {
     }
   },
 
-  // Verify user (Admin only)
+  updatePassword: async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { password, confirmPassword } = req.body;
+
+      if (req.user.id !== parseInt(id) && req.user.role !== 'admin') {
+        return res.status(403).json({ message: 'Not authorized' });
+      }
+
+      if (!password || !confirmPassword) {
+        return res.status(400).json({ message: 'Password and confirm password are required' });
+      }
+      if (password !== confirmPassword) {
+        return res.status(400).json({ message: 'Passwords do not match' });
+      }
+      if (password.length < 6) {
+        return res.status(400).json({ message: 'Password must be at least 6 characters' });
+      }
+
+      const bcrypt = require('bcrypt');
+      const hashed = await bcrypt.hash(password, 10);
+
+      const db = require('../config/db');
+      await db.query('UPDATE users SET password = ? WHERE id = ?', [hashed, id]);
+
+      res.json({ message: 'Password updated successfully' });
+    } catch (error) {
+      res.status(500).json({ message: error.message });
+    }
+  },
+
+  updateActiveRole: async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { active_role } = req.body;
+
+      if (req.user.id !== parseInt(id)) {
+        return res.status(403).json({ message: 'Not authorized' });
+      }
+
+      const db = require('../config/db');
+      const [users] = await db.query('SELECT * FROM users WHERE id = ?', [id]);
+      
+      if (!users || users.length === 0) {
+        return res.status(404).json({ message: 'User not found' });
+      }
+
+      const user = users[0];
+
+      if (active_role === 'owner') {
+        if (!user.is_owner || user.owner_status !== 'approved') {
+          return res.status(403).json({ message: 'Not approved as owner' });
+        }
+      }
+
+      if (!['tenant', 'owner'].includes(active_role)) {
+        return res.status(400).json({ message: 'Invalid active role' });
+      }
+
+      await db.query('UPDATE users SET active_role = ? WHERE id = ?', [active_role, id]);
+
+      res.json({ message: `Active role switched to ${active_role}`, active_role });
+    } catch (error) {
+      res.status(500).json({ message: error.message });
+    }
+  },
+
   verifyUser: async (req, res) => {
     try {
       const { id } = req.params;
@@ -644,7 +748,6 @@ const userController = {
     }
   },
 
-  // Toggle user status (Admin only)
   toggleStatus: async (req, res) => {
     try {
       const { id } = req.params;

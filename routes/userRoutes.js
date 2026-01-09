@@ -30,4 +30,10 @@ userRouter.patch(
 userRouter.get('/:id', userController.getById);
 userRouter.put('/:id', userController.updateUser);
 
+// Update password
+userRouter.put('/:id/password', userController.updatePassword);
+
+// Switch active role (tenant ↔ owner for approved owners)
+userRouter.put('/:id/active-role', userController.updateActiveRole);
+
 module.exports = userRouter;

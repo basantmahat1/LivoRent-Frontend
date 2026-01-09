@@ -6,7 +6,7 @@ module.exports = {
   DB_NAME: process.env.DB_NAME || 'rental_db',
   JWT_SECRET: process.env.JWT_SECRET || 'your-secret-key-change-in-production',
   JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET || 'your-refresh-secret-key',
-  CLOUDINARY_CLOUD_NAME: process.env.CLOUDINARY_CLOUD_NAME,
-  CLOUDINARY_API_KEY: process.env.CLOUDINARY_API_KEY,
-  CLOUDINARY_API_SECRET: process.env.CLOUDINARY_API_SECRET
+  CLOUDINARY_CLOUD_NAME: process.env.CLOUDINARY_CLOUD_NAME || 'invalid_cloud_name',
+  CLOUDINARY_API_KEY: process.env.CLOUDINARY_API_KEY || 'invalid_api_key',
+  CLOUDINARY_API_SECRET: process.env.CLOUDINARY_API_SECRET || 'invalid_api_secret'
 };

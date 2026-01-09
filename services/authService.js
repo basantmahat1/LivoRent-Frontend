@@ -16,14 +16,19 @@ const AuthService = {
     const hashedPassword = await bcrypt.hash(userData.password, 10);
 
     // Create user
+    // Force signup role to tenant for standard registrations (permanent role)
+    const signupRole = 'tenant';
+
     const userId = await User.create({
       name: userData.name,
       email: userData.email,
       password: hashedPassword,
-      role: userData.role // tenant or owner
+      role: signupRole,
+      initial_intent: userData.initial_intent || 'tenant',
+      phone: userData.phone
     });
 
-    return { id: userId, name: userData.name, email: userData.email, role: userData.role };
+    return { id: userId, name: userData.name, email: userData.email, role: signupRole };
   },
 
   // Tenant/Owner Login
@@ -40,7 +45,17 @@ const AuthService = {
       throw new Error('Invalid credentials');
     }
 
-    // Generate tokens
+    // Determine default active_role on login:
+    // - If user is approved owner and their initial intent was 'owner', set active_role='owner'
+    // - Otherwise default to 'tenant'
+    let defaultActive = 'tenant';
+    if (user.is_owner && user.owner_status === 'approved' && user.initial_intent === 'owner') {
+      defaultActive = 'owner';
+    }
+    await User.updateActiveRole(user.id, defaultActive);
+    user.active_role = defaultActive; // Update in memory for this response
+
+    // Generate tokens with role (permanent role) not active_role
     const accessToken = jwt.sign(
       { id: user.id, email: user.email, role: user.role },
       JWT_SECRET,
@@ -56,7 +71,7 @@ const AuthService = {
     // Save refresh token
     await User.saveRefreshToken(user.id, refreshToken);
 
-    // Remove password from response
+    // Remove password from response, keep is_owner and owner_status for approval check
     const { password: _, refresh_token: __, ...userWithoutSensitive } = user;
 
     return {

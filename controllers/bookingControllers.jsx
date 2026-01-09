@@ -209,14 +209,35 @@ const bookingController = {
     }
   },
 
-  // Get all bookings (admin)
+  // Get all bookings (filtered by user role)
   getAll: async (req, res) => {
     try {
+      const userId = req.user.id;
+      const userRole = req.user.role;
       const filters = {
         status: req.query.status
       };
 
-      const bookings = await Booking.getAll(filters);
+      let bookings;
+      
+      // Tenant sees only their own bookings
+      if (userRole === 'tenant') {
+        bookings = await Booking.findByTenant(userId);
+      } 
+      // Owner sees bookings for their properties
+      else if (userRole === 'owner') {
+        bookings = await Booking.findByOwner(userId);
+      } 
+      // Admin sees all bookings
+      else {
+        bookings = await Booking.findAll(filters);
+      }
+
+      // Apply status filter if provided
+      if (filters.status) {
+        bookings = bookings.filter(b => b.status === filters.status);
+      }
+
       res.json({ bookings });
     } catch (error) {
       console.error('Get all bookings error:', error);

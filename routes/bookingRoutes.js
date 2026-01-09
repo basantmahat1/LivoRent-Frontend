@@ -20,6 +20,12 @@ bookingRouter.get(
   bookingController.getAll
 );
 
+// Get booked dates - MUST be before /:id route
+bookingRouter.get(
+  '/property/:propertyId/dates',
+  bookingController.getBookedDates
+);
+
 bookingRouter.get(
   '/:id',
   authMiddleware,
@@ -38,12 +44,6 @@ bookingRouter.patch(
   authMiddleware,
   roleMiddleware('owner', 'admin'),
   bookingController.updateStatus
-);
-
-// Get booked dates
-bookingRouter.get(
-  '/property/:propertyId/dates',
-  bookingController.getBookedDates
 );
 
 module.exports = bookingRouter;
